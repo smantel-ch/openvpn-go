@@ -18,6 +18,7 @@ type VPNClient struct {
 	cancel        context.CancelFunc
 	running       bool
 	processLock   sync.Mutex
+	dataMu        sync.Mutex
 	configPath    string
 	authPath      string
 	logs          chan string
@@ -56,13 +57,14 @@ func (vc *VPNClient) Connect(ctx context.Context) error {
 	}
 
 	vc.processLock.Lock()
-	defer vc.processLock.Unlock()
 
 	if vc.running {
+		vc.processLock.Unlock()
 		return ErrAlreadyRunning
 	}
 
 	if err := vc.prepareFiles(); err != nil {
+		vc.processLock.Unlock()
 		return err
 	}
 
@@ -72,13 +74,16 @@ func (vc *VPNClient) Connect(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, "openvpn", "--config", vc.configPath, "--auth-user-pass", vc.authPath, "--auth-nocache")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		vc.processLock.Unlock()
 		return err
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
+		vc.processLock.Unlock()
 		return err
 	}
 	if err := cmd.Start(); err != nil {
+		vc.processLock.Unlock()
 		return err
 	}
 
@@ -92,6 +97,8 @@ func (vc *VPNClient) Connect(ctx context.Context) error {
 
 	result := make(chan error, 1)
 	go vc.waitForConnection(ctx, result)
+
+	vc.processLock.Unlock()
 
 	return <-result
 }
@@ -146,4 +153,8 @@ func (vc *VPNClient) Reconnect(ctx context.Context) error {
 func (vc *VPNClient) LogsChan() <-chan string      { return vc.logs }
 func (vc *VPNClient) StatusChan() <-chan VPNStatus { return vc.status }
 func (vc *VPNClient) ErrorsChan() <-chan error     { return vc.errors }
-func (vc *VPNClient) Status() VPNStatus            { return vc.currentStatus }
+func (vc *VPNClient) Status() VPNStatus {
+	vc.dataMu.Lock()
+	defer vc.dataMu.Unlock()
+	return vc.currentStatus
+}
