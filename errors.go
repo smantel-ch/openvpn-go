@@ -28,7 +28,9 @@ var knownErrorMatchers = map[string]error{
 func detectLogError(line string) error {
 	for key, err := range knownErrorMatchers {
 		if strings.Contains(line, key) {
-			logger.Debugf("Matched log line: %s", line)
+			if logger != nil {
+				logger.Debugf("Matched log line: %s", line)
+			}
 			return err
 		}
 	}

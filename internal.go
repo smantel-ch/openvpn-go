@@ -73,12 +73,17 @@ func (vc *VPNClient) pipeOutput(r io.ReadCloser) {
 		}
 
 		if err := detectLogError(line); err != nil {
+			vc.dataMu.Lock()
 			vc.lastErrorLine = err.Error()
+			vc.dataMu.Unlock()
 		}
 
 		if strings.Contains(line, "Initialization Sequence Completed") {
 			vc.sendStatus(StatusConnected)
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		vc.sendError(fmt.Errorf("output scanner error: %w", err))
 	}
 }
 
@@ -89,9 +94,12 @@ func (vc *VPNClient) monitor() {
 	defer vc.processLock.Unlock()
 
 	if err != nil {
+		vc.dataMu.Lock()
+		lastErr := vc.lastErrorLine
+		vc.dataMu.Unlock()
 		vc.sendStatus(StatusError)
-		if vc.lastErrorLine != "" {
-			vc.sendError(fmt.Errorf("%w: %s", ErrConnectionFailed, vc.lastErrorLine))
+		if lastErr != "" {
+			vc.sendError(fmt.Errorf("%w: %s", ErrConnectionFailed, lastErr))
 		} else {
 			vc.sendError(fmt.Errorf("%w: %v", ErrConnectionFailed, err))
 		}
@@ -125,7 +133,9 @@ func (vc *VPNClient) cleanupTempFiles() {
 }
 
 func (vc *VPNClient) sendLog(log string) {
+	vc.dataMu.Lock()
 	vc.logsBuffer = append(vc.logsBuffer, log)
+	vc.dataMu.Unlock()
 	defer func() { _ = recover() }()
 	select {
 	case vc.logs <- log:
@@ -134,7 +144,9 @@ func (vc *VPNClient) sendLog(log string) {
 }
 
 func (vc *VPNClient) sendStatus(s VPNStatus) {
+	vc.dataMu.Lock()
 	vc.currentStatus = s
+	vc.dataMu.Unlock()
 	defer func() { _ = recover() }()
 	select {
 	case vc.status <- s:
